@@ -1,21 +1,18 @@
-const puppeteer = require('puppeteer');
+const puppeteer = require('puppeteer-core');
+const chromium = require('chrome-aws-lambda');
 
 async function simpleVideoScraper() {
-  const browser = await puppeteer.launch({
-    headless: true, // Changed to true for production
-    args: [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-accelerated-2d-canvas',
-      '--no-first-run',
-      '--no-zygote',
-      '--single-process',
-      '--disable-gpu'
-    ]
-  });
+  let browser = null;
 
   try {
+    browser = await puppeteer.launch({
+      args: chromium.args,
+      defaultViewport: chromium.defaultViewport,
+      executablePath: await chromium.executablePath,
+      headless: chromium.headless,
+      ignoreHTTPSErrors: true,
+    });
+
     const page = await browser.newPage();
     await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
 
@@ -24,7 +21,7 @@ async function simpleVideoScraper() {
     
     await page.goto(url, {
       waitUntil: 'domcontentloaded',
-      timeout: 60000
+      timeout: 30000
     });
 
     await page.waitForTimeout(3000);
@@ -43,7 +40,7 @@ async function simpleVideoScraper() {
 
         if (videoUrl && thumbnail && title) {
           videos.push({
-            type: video.tagName,
+            type: video.tagName.toLowerCase(),
             videoUrl: videoUrl,
             thumbnail: thumbnail,
             title: title
@@ -61,7 +58,9 @@ async function simpleVideoScraper() {
     console.error('Error:', error);
     return [];
   } finally {
-    await browser.close();
+    if (browser !== null) {
+      await browser.close();
+    }
   }
 }
 
