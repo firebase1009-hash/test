@@ -2,98 +2,112 @@ const puppeteer = require('puppeteer-core');
 const chromium = require('chrome-aws-lambda');
 
 async function simpleVideoScraper() {
-  let browser = null;
+    let browser = null;
 
-  try {
-    browser = await puppeteer.launch({
-      args: chromium.args,
-      defaultViewport: chromium.defaultViewport,
-      executablePath: await chromium.executablePath,
-      headless: chromium.headless,
-      ignoreHTTPSErrors: true,
-    });
-
-    const page = await browser.newPage();
-    await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
-
-    // Try multiple URLs from batibot.org
-    const urls = [
-      'https://batibot.org/',
-      'https://batibot.org/videos',
-      'https://batibot.org/load_more_random.php?start=0&limit=20'
-    ];
-
-    let allVideos = [];
-
-    for (const url of urls) {
-      console.log(`Trying URL: ${url}`);
-      
-      try {
-        await page.goto(url, {
-          waitUntil: 'networkidle2',
-          timeout: 30000
+    try {
+        browser = await puppeteer.launch({
+            args: chromium.args,
+            defaultViewport: chromium.defaultViewport,
+            executablePath: await chromium.executablePath,
+            headless: chromium.headless, // Must be true for Vercel
+            ignoreHTTPSErrors: true,
         });
 
-        await page.waitForTimeout(3000);
+        const page = await browser.newPage();
+        await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
 
-        const videos = await page.evaluate(() => {
-          const videos = [];
-          
-          // Get all possible media elements
-          const elements = document.querySelectorAll(`
-            video, 
-            iframe, 
-            source[type*="video"],
-            [data-video-src],
-            [data-video-url],
-            a[href*=".mp4"],
-            a[href*=".webm"],
-            a[href*=".ogg"],
-            a[href*="youtube"],
-            a[href*="vimeo"]
-          `);
-
-          elements.forEach(el => {
-            let videoUrl = el.src || el.href || el.getAttribute('data-video-src') || el.getAttribute('data-video-url');
-            let title = el.getAttribute('title') || 
-                       el.getAttribute('alt') ||
-                       el.textContent?.trim() ||
-                       'Video';
-            
-            if (videoUrl && !videoUrl.startsWith('javascript:')) {
-              videos.push({
-                type: el.tagName.toLowerCase(),
-                videoUrl: videoUrl,
-                title: title.substring(0, 100), // Limit title length
-                outerHTML: el.outerHTML.substring(0, 200) // For debugging
-              });
-            }
-          });
-
-          return videos;
-        });
-
-        allVideos = [...allVideos, ...videos];
-        console.log(`Found ${videos.length} videos on ${url}`);
+        const url = 'https://batibot.org/load_more_random.php?start=0&limit=20';
+        console.log('Navigating to:', url);
         
-        if (videos.length > 0) break; // Stop if we found videos
+        await page.goto(url, {
+            waitUntil: 'domcontentloaded',
+            timeout: 60000
+        });
 
-      } catch (error) {
-        console.log(`Failed to scrape ${url}:`, error.message);
-      }
+        // Wait using page evaluate
+        await page.evaluate(() => {
+            return new Promise(resolve => setTimeout(resolve, 3000));
+        });
+
+        // Extract video data
+        const videoData = await page.evaluate(() => {
+            const videos = [];
+
+            // Look for video elements
+            const videoElements = document.querySelectorAll('video, iframe');
+            videoElements.forEach(video => {
+                // Get title from multiple possible sources
+                let title = video.getAttribute('title') || 
+                           video.getAttribute('alt') ||
+                           video.getAttribute('data-title') ||
+                           video.closest('div')?.getAttribute('data-title') ||
+                           video.closest('article')?.querySelector('h1, h2, h3, h4, h5, h6')?.innerText?.trim() ||
+                           video.closest('div')?.querySelector('h1, h2, h3, h4, h5, h6')?.innerText?.trim();
+
+                const videoUrl = video.src || video.getAttribute('src');
+                const thumbnail = video.poster || video.getAttribute('poster');
+
+                // Only add if ALL three fields are not empty
+                if (videoUrl && thumbnail && title) {
+                    videos.push({
+                        type: video.tagName,
+                        videoUrl: videoUrl,
+                        thumbnail: thumbnail,
+                        title: title
+                    });
+                }
+            });
+
+            // Look for containers with video data
+            const containers = document.querySelectorAll('div, article, section');
+            containers.forEach(container => {
+                const videoUrl = container.getAttribute('data-video-url') || 
+                               container.getAttribute('data-video') ||
+                               container.querySelector('a')?.href;
+                
+                const thumbnail = container.getAttribute('data-thumbnail') ||
+                                container.getAttribute('data-poster') ||
+                                container.querySelector('img')?.src;
+
+                // Enhanced title extraction from containers
+                let title = container.getAttribute('data-title') ||
+                          container.getAttribute('title') ||
+                          container.getAttribute('aria-label') ||
+                          container.querySelector('h1, h2, h3, h4, h5, h6')?.innerText?.trim() ||
+                          container.querySelector('[class*="title"], [class*="name"], [class*="heading"]')?.innerText?.trim() ||
+                          container.querySelector('img')?.getAttribute('alt') ||
+                          container.querySelector('a')?.getAttribute('title');
+
+                // Only add if ALL three fields are not empty
+                if (videoUrl && thumbnail && title) {
+                    videos.push({
+                        type: 'container',
+                        videoUrl: videoUrl,
+                        thumbnail: thumbnail,
+                        title: title
+                    });
+                }
+            });
+
+            return videos;
+        });
+
+        console.log('Found videos:', JSON.stringify(videoData, null, 2));
+        
+        // Filter to only include items with all three fields
+        const filteredVideos = videoData.filter(item => item.videoUrl && item.thumbnail && item.title);
+        console.log('Filtered videos with all three fields:', filteredVideos.length);
+        
+        return filteredVideos;
+
+    } catch (error) {
+        console.error('Error:', error);
+        return [];
+    } finally {
+        if (browser) {
+            await browser.close();
+        }
     }
-
-    console.log(`Total videos found: ${allVideos.length}`);
-    return allVideos;
-
-  } catch (error) {
-    console.error('Error:', error);
-    return [];
-  } finally {
-    if (browser !== null) {
-      await browser.close();
-    }
-  }
 }
 
 module.exports = { simpleVideoScraper };
