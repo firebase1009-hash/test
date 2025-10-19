@@ -1,10 +1,11 @@
 const puppeteer = require('puppeteer-core');
 const chromium = require('chrome-aws-lambda');
 
-async function simpleVideoScraper() {
+async function simpleVideoScraper(start = 0, limit = 10) {
     let browser = null;
 
     try {
+        // Vercel-compatible browser launch
         browser = await puppeteer.launch({
             args: chromium.args,
             defaultViewport: chromium.defaultViewport,
@@ -16,7 +17,8 @@ async function simpleVideoScraper() {
         const page = await browser.newPage();
         await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
 
-        const url = 'https://batibot.org/load_more_random.php?start=0&limit=20';
+        // Dynamic URL with parameters
+        const url = `https://batibot.org/load_more_random.php?start=${start}&limit=${limit}`;
         console.log('Navigating to:', url);
         
         await page.goto(url, {
@@ -24,10 +26,8 @@ async function simpleVideoScraper() {
             timeout: 60000
         });
 
-        // Wait using page evaluate
-        await page.evaluate(() => {
-            return new Promise(resolve => setTimeout(resolve, 3000));
-        });
+        // Wait for page to load
+        await new Promise(resolve => setTimeout(resolve, 5000));
 
         // Extract video data
         const videoData = await page.evaluate(() => {
@@ -35,6 +35,8 @@ async function simpleVideoScraper() {
 
             // Look for video elements
             const videoElements = document.querySelectorAll('video, iframe');
+            console.log(`Found ${videoElements.length} video/iframe elements`);
+            
             videoElements.forEach(video => {
                 // Get title from multiple possible sources
                 let title = video.getAttribute('title') || 
@@ -47,13 +49,13 @@ async function simpleVideoScraper() {
                 const videoUrl = video.src || video.getAttribute('src');
                 const thumbnail = video.poster || video.getAttribute('poster');
 
-                // Only add if ALL three fields are not empty
-                if (videoUrl && thumbnail && title) {
+                // Relax the requirements - only require videoUrl
+                if (videoUrl) {
                     videos.push({
                         type: video.tagName,
                         videoUrl: videoUrl,
-                        thumbnail: thumbnail,
-                        title: title
+                        thumbnail: thumbnail || null,
+                        title: title || 'Untitled Video'
                     });
                 }
             });
@@ -78,13 +80,13 @@ async function simpleVideoScraper() {
                           container.querySelector('img')?.getAttribute('alt') ||
                           container.querySelector('a')?.getAttribute('title');
 
-                // Only add if ALL three fields are not empty
-                if (videoUrl && thumbnail && title) {
+                // Relax the requirements - only require videoUrl
+                if (videoUrl) {
                     videos.push({
                         type: 'container',
                         videoUrl: videoUrl,
-                        thumbnail: thumbnail,
-                        title: title
+                        thumbnail: thumbnail || null,
+                        title: title || 'Untitled Video'
                     });
                 }
             });
@@ -94,9 +96,9 @@ async function simpleVideoScraper() {
 
         console.log('Found videos:', JSON.stringify(videoData, null, 2));
         
-        // Filter to only include items with all three fields
-        const filteredVideos = videoData.filter(item => item.videoUrl && item.thumbnail && item.title);
-        console.log('Filtered videos with all three fields:', filteredVideos.length);
+        // Return all videos that have at least a videoUrl
+        const filteredVideos = videoData.filter(item => item.videoUrl);
+        console.log('Filtered videos with videoUrl:', filteredVideos.length);
         
         return filteredVideos;
 
